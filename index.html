@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>IPL Auction Multiplayer Full</title>
+<script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+<script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
+<style>
+body { font-family: Arial; text-align:center; background:#0b132b; color:white; }
+button { padding:10px; margin:5px; font-size:16px; }
+.flex { display:flex; justify-content:space-around; }
+.team { width:40%; border:1px solid white; padding:10px; border-radius:10px; }
+</style>
+</head>
+<body>
+<h1>IPL Auction Multiplayer (CSK vs RCB)</h1>
+
+<input id="room" placeholder="Enter Room ID">
+<button onclick="joinRoom()">Join Room</button>
+
+<h2 id="playerName"></h2>
+<div id="playerDetails"></div>
+
+<h3>Bid: ₹<span id="bid">0</span> Cr</h3>
+<h3 id="turn"></h3>
+
+<button onclick="bid()">Raise Bid</button>
+<button onclick="giveUp()">Give Up</button>
+
+<h2>Budgets</h2>
+<p>CSK: ₹<span id="csk">100</span> | RCB: ₹<span id="rcb">100</span></p>
+
+<div class="flex">
+<div class="team">
+<h3>CSK Squad</h3>
+<ul id="cskPlayers"></ul>
+<p id="cskBalance"></p>
+</div>
+<div class="team">
+<h3>RCB Squad</h3>
+<ul id="rcbPlayers"></ul>
+<p id="rcbBalance"></p>
+</div>
+</div>
+
+<script>
+// 🔥 ADD YOUR FIREBASE CONFIG HERE
+var firebaseConfig = {
+  apiKey: "YOUR_KEY",
+  authDomain: "YOUR_DOMAIN",
+  databaseURL: "YOUR_DB",
+  projectId: "YOUR_ID",
+};
+firebase.initializeApp(firebaseConfig);
+var db = firebase.database();
+
+let players = [
+  {name:"Virat Kohli", role:"Batsman", runs:741, matches:15, base:2},
+  {name:"MS Dhoni", role:"WK", runs:161, matches:14, base:1.5},
+  {name:"Ruturaj Gaikwad", role:"Batsman", runs:590, matches:14, base:2},
+  {name:"Ravindra Jadeja", role:"All-rounder", runs:190, wickets:20, base:2},
+  {name:"Glenn Maxwell", role:"All-rounder", runs:400, wickets:5, base:2},
+  {name:"Jasprit Bumrah", role:"Bowler", wickets:20, matches:14, base:2},
+  {name:"Mohammed Siraj", role:"Bowler", wickets:19, matches:14, base:2},
+  {name:"Hardik Pandya", role:"All-rounder", runs:350, wickets:10, base:2},
+  {name:"KL Rahul", role:"WK", runs:500, matches:14, base:2},
+  {name:"Shubman Gill", role:"Batsman", runs:890, matches:17, base:2}
+];
+
+let roomId="";
+
+function joinRoom(){
+  roomId=document.getElementById("room").value;
+
+  let ref=db.ref(roomId);
+
+  ref.once("value",snap=>{
+    if(!snap.exists()){
+      ref.set({
+        index:0,
+        bid:players[0].base,
+        turn:"CSK",
+        cskBudget:100,
+        rcbBudget:100,
+        cskTeam:[],
+        rcbTeam:[]
+      });
+    }
+  });
+
+  ref.on("value",snap=>{
+    let d=snap.val();
+    if(!d) return;
+
+    let p=players[d.index];
+    document.getElementById("playerName").innerText=p.name;
+    document.getElementById("playerDetails").innerHTML=
+      `Role:${p.role}<br>Runs:${p.runs||"-"}<br>Wickets:${p.wickets||"-"}<br>Matches:${p.matches||"-"}`;
+
+    document.getElementById("bid").innerText=d.bid;
+    document.getElementById("turn").innerText=d.turn+" Turn";
+
+    document.getElementById("csk").innerText=d.cskBudget;
+    document.getElementById("rcb").innerText=d.rcbBudget;
+
+    showTeams(d);
+  });
+}
+
+function bid(){
+  let ref=db.ref(roomId);
+  ref.once("value",snap=>{
+    let d=snap.val();
+    let newBid=d.bid+0.5;
+    let newTurn=d.turn==="CSK"?"RCB":"CSK";
+    ref.update({bid:newBid,turn:newTurn});
+  });
+}
+
+function giveUp(){
+  let ref=db.ref(roomId);
+  ref.once("value",snap=>{
+    let d=snap.val();
+    let winner=d.turn==="CSK"?"RCB":"CSK";
+    let p=players[d.index];
+
+    if(winner==="CSK"){
+      d.cskBudget-=d.bid;
+      d.cskTeam.push(p);
+    } else {
+      d.rcbBudget-=d.bid;
+      d.rcbTeam.push(p);
+    }
+
+    ref.update({
+      index:d.index+1,
+      bid:players[d.index+1]?players[d.index+1].base:0,
+      cskBudget:d.cskBudget,
+      rcbBudget:d.rcbBudget,
+      cskTeam:d.cskTeam,
+      rcbTeam:d.rcbTeam
+    });
+  });
+}
+
+function showTeams(d){
+  let cskList=document.getElementById("cskPlayers");
+  let rcbList=document.getElementById("rcbPlayers");
+
+  cskList.innerHTML="";
+  rcbList.innerHTML="";
+
+  d.cskTeam.forEach(p=>{
+    let li=document.createElement("li");
+    li.innerText=p.name+" ("+p.role+")";
+    cskList.appendChild(li);
+  });
+
+  d.rcbTeam.forEach(p=>{
+    let li=document.createElement("li");
+    li.innerText=p.name+" ("+p.role+")";
+    rcbList.appendChild(li);
+  });
+
+  document.getElementById("cskBalance").innerText=getBalance(d.cskTeam);
+  document.getElementById("rcbBalance").innerText=getBalance(d.rcbTeam);
+}
+
+function getBalance(team){
+  let bat=0,bowl=0,ar=0;
+  team.forEach(p=>{
+    if(p.role==="Batsman") bat++;
+    else if(p.role==="Bowler") bowl++;
+    else ar++;
+  });
+  return `Bat:${bat} Bowl:${bowl} AR/WK:${ar}`;
+}
+</script>
+
+</body>
+</html>
